@@ -239,6 +239,8 @@ modules:
     config-opts:
       - -DBUILD_SHARED_LIBS=OFF
       - -DBUILD_WITH_PCH=OFF
+      # rofiles-fuse prevents strip from rewriting hard-linked tools such as qtpaths6.
+      - -DQT_CREATE_VERSIONED_HARD_LINK=OFF
       - -DQT_BUILD_SUBMODULES=qtbase;qtdeclarative;qtimageformats;qtshadertools;qtsvg;qtwayland
       - -DQT_QPA_PLATFORMS=wayland;xcb
       - -DFEATURE_glibc_fortify_source=OFF
