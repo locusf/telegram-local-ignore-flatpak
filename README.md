@@ -39,6 +39,9 @@ ignored users and direct replies to them, including previews and new message
 notifications. Replies are filtered once Telegram identifies the original
 sender. Your own messages and replies to other participants stay visible,
 even in the same thread. Forwards match the sender, not the original author.
+Chat and topic rows subtract identified ignored messages and direct replies
+from unread counts and @ badges. Unloaded messages can still count until
+Telegram provides the sender information.
 
 This does not delete messages, block people, change unread counts on Telegram
 or filter calls, service events, pasted quotes or exports. It is not a
@@ -119,11 +122,11 @@ GitHub Actions without printing it or adding it to the repository:
 
 The manifest is based on [Flathub's packaging](https://github.com/flathub/org.telegram.desktop/tree/409659032b4c93da36d4f058f4228faf7543b111).
 It fetches the official source at `be80088b699f1e9e3f1a1c1f9cc7302d97978441`
-and applies `local-ignore.patch`, matching the [QuietChat client fork](https://github.com/locusf/tdesktop/tree/91da1fa039b68102f16f61dcc578bd76b4018455).
+and applies `local-ignore.patch`, matching the [QuietChat client fork](https://github.com/locusf/tdesktop/tree/e5d0d4dac9f69aba03e70201580a603f0791cf65).
 No checkout of a separate fork is required.
 For a client checkout, apply the patch with `git apply` at that commit.
 With `DESKTOP_APP_TEST_APPS=ON`, build and run `test_local_ignore` to check
-owner-only access, ID parsing, direct replies and user/channel ID separation.
+owner-only access, ID parsing, direct replies, badge counts and user/channel ID separation.
 
 The client changes follow Telegram Desktop's [GPLv3 license](https://github.com/telegramdesktop/tdesktop/blob/v7.5.4/LICENSE)
 and [OpenSSL exception](https://github.com/telegramdesktop/tdesktop/blob/v7.5.4/LEGAL).

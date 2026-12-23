@@ -1,8 +1,8 @@
 diff --git a/README.md b/README.md
-index dd2eb7983004cc17d4fb301c5976cbe99c2b5bdd..057cb2eb5d92ade1cdb1043f58bcee1ed7b623e6 100644
+index dd2eb7983004cc17d4fb301c5976cbe99c2b5bdd..9fa49a0ec87fce08a7d98734a7950e5b49a1be33 100644
 --- a/README.md
 +++ b/README.md
-@@ -1,4 +1,22 @@
+@@ -1,4 +1,24 @@
 -# [Telegram Desktop][telegram_desktop] – Official Messenger
 +# QuietChat - unofficial Telegram Desktop fork
 +
@@ -19,6 +19,8 @@ index dd2eb7983004cc17d4fb301c5976cbe99c2b5bdd..057cb2eb5d92ade1cdb1043f58bcee1e
 +when Telegram can identify the original sender. Your own messages and later
 +replies to other participants stay visible. Remove an ID or choose **Stop
 +ignoring locally** to restore the messages and replies.
++Chat-list unread counts and @ badges exclude these messages once their
++senders are known. Unloaded messages can still count until then.
 +The list is stored locally for this account. It does not block or report
 +anyone, delete messages, or change server-side unread counts.
 +
@@ -100,12 +102,43 @@ index a1904dd05d798ab301542f9513428ffe613c56d3..02e2b749579cc39db5f173c02a02ba29
  constexpr auto AppFile = "Telegram"_cs;
  constexpr auto AppVersion = 7005004;
  constexpr auto AppVersionStr = "7.5.4";
+diff --git a/Telegram/SourceFiles/data/data_forum_topic.cpp b/Telegram/SourceFiles/data/data_forum_topic.cpp
+index 6f2233d8a4b68e3a983c445f6c45d3d11f250578..cbd700f125839d3be326a700d9ae51e7be22aa4b 100644
+--- a/Telegram/SourceFiles/data/data_forum_topic.cpp
++++ b/Telegram/SourceFiles/data/data_forum_topic.cpp
+@@ -895,8 +895,8 @@ void ForumTopic::setMuted(bool muted) {
+ 	if (this->muted() == muted) {
+ 		return;
+ 	}
+-	const auto state = chatListBadgesState();
+-	const auto notify = state.unread || state.reaction;
++	const auto state = chatListUnreadState();
++	const auto notify = state.chats || state.reactions;
+ 	const auto notifier = unreadStateChangeNotifier(notify);
+ 	Thread::setMuted(muted);
+ 	session().changes().topicUpdated(this, UpdateFlag::Notifications);
+@@ -914,12 +914,13 @@ Dialogs::UnreadState ForumTopic::chatListUnreadState() const {
+ 
+ Dialogs::BadgesState ForumTopic::chatListBadgesState() const {
+ 	auto result = Dialogs::BadgesForUnread(
+-		chatListUnreadState(),
++		history()->visibleBadgeState(this, chatListUnreadState()),
+ 		Dialogs::CountInBadge::Messages,
+ 		Dialogs::IncludeInBadge::All);
+ 	if (!result.unread && _replies->inboxReadTillId() < 2) {
+ 		result.unread = (bot() || (channel() && channel()->amIn()))
+-			&& (_lastKnownServerMessageId > history()->inboxReadTillId());
++			&& (_lastKnownServerMessageId > history()->inboxReadTillId())
++			&& (!chatListMessage() || !chatListMessage()->isLocallyIgnored());
+ 		result.unreadMuted = muted();
+ 	}
+ 	return result;
 diff --git a/Telegram/SourceFiles/data/data_local_ignore.h b/Telegram/SourceFiles/data/data_local_ignore.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..36357d613d9af296adc9d1d05cf4fb9663be3b7a
+index 0000000000000000000000000000000000000000..fffeedd1c2bfccdfdbf3bece329614e4c29d937f
 --- /dev/null
 +++ b/Telegram/SourceFiles/data/data_local_ignore.h
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,79 @@
 +/*
 +This file is part of Telegram Desktop,
 +the official desktop application for the Telegram messaging service.
@@ -123,6 +156,23 @@ index 0000000000000000000000000000000000000000..36357d613d9af296adc9d1d05cf4fb96
 +#include <optional>
 +
 +namespace Data {
++
++struct LocalIgnoreCounts {
++	int messages = 0;
++	int mentions = 0;
++
++	void add(bool unread, bool mention) {
++		messages += unread;
++		mentions += mention;
++	}
++
++	[[nodiscard]] int visibleMessages(int total) const {
++		return std::max(0, total - messages);
++	}
++	[[nodiscard]] bool hasVisibleMention(int total) const {
++		return total > mentions;
++	}
++};
 +
 +struct LocalIgnoreTargets {
 +	PeerId sender = 0;
@@ -168,6 +218,26 @@ index 0000000000000000000000000000000000000000..36357d613d9af296adc9d1d05cf4fb96
 +}
 +
 +} // namespace Data
+diff --git a/Telegram/SourceFiles/data/data_saved_sublist.cpp b/Telegram/SourceFiles/data/data_saved_sublist.cpp
+index 10885fce642784961d2bbcfb20ec9e7234a79317..a666ff7d1bf93e5e0e3c5b3fa8811ecd2635022f 100644
+--- a/Telegram/SourceFiles/data/data_saved_sublist.cpp
++++ b/Telegram/SourceFiles/data/data_saved_sublist.cpp
+@@ -900,12 +900,13 @@ Dialogs::BadgesState SavedSublist::chatListBadgesState() const {
+ 		return {};
+ 	}
+ 	auto result = Dialogs::BadgesForUnread(
+-		chatListUnreadState(),
++		_parent->owningHistory()->visibleBadgeState(this, chatListUnreadState()),
+ 		Dialogs::CountInBadge::Messages,
+ 		Dialogs::IncludeInBadge::All);
+ 	if (!result.unread && inboxReadTillId() < 2) {
+ 		result.unread = (_lastKnownServerMessageId
+-			> _parent->owningHistory()->inboxReadTillId());
++			> _parent->owningHistory()->inboxReadTillId())
++			&& (!chatListMessage() || !chatListMessage()->isLocallyIgnored());
+ 		result.unreadMuted = muted();
+ 	}
+ 	if (_parent->owningHistory()->muted()) {
 diff --git a/Telegram/SourceFiles/data/data_session.cpp b/Telegram/SourceFiles/data/data_session.cpp
 index 19f037634262ecb5d4e339e5765b51e11f9b3547..a4537a51770559c46b0a8e49f8157f060d0501dd 100644
 --- a/Telegram/SourceFiles/data/data_session.cpp
@@ -260,8 +330,200 @@ index 2fb5be7971717c049ae653e3d61956eb89803a0d..043c4b2ac2544628c2d7746156a77a48
  
  	Storage::DatabasePointer _cache;
  	Storage::DatabasePointer _bigFileCache;
+diff --git a/Telegram/SourceFiles/history/history.cpp b/Telegram/SourceFiles/history/history.cpp
+index 4d4a711714f189125398c2da4c4ade4db54bb2fa..527230179a8292a5f3f8dec5399d089fd487f0ab 100644
+--- a/Telegram/SourceFiles/history/history.cpp
++++ b/Telegram/SourceFiles/history/history.cpp
+@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "data/data_forum_topic.h"
+ #include "data/data_histories.h"
+ #include "data/data_history_messages.h"
++#include "data/data_local_ignore.h"
+ #include "data/data_media_types.h"
+ #include "data/data_photo.h"
+ #include "data/data_poll.h"
+@@ -272,6 +273,7 @@ void History::checkChatListMessageRemoved(not_null<HistoryItem*> item) {
+ }
+ 
+ void History::itemVanished(not_null<HistoryItem*> item) {
++	_locallyIgnoredItems.remove(item);
+ 	if (const auto thread = item->maybeNotificationThread()) {
+ 		thread->removeNotification(item);
+ 	}
+@@ -714,6 +716,9 @@ not_null<HistoryItem*> History::insertItem(
+ 
+ 	const auto result = i->get();
+ 	owner().registerMessage(result);
++	if (result->isLocallyIgnored()) {
++		refreshLocalIgnoreBadge(result);
++	}
+ 
+ 	Ensures(ok);
+ 	return result;
+@@ -2463,10 +2468,9 @@ void History::setMuted(bool muted) {
+ 	if (this->muted() == muted) {
+ 		return;
+ 	} else {
+-		const auto state = useMyUnreadInParent()
+-			? computeBadgesState()
+-			: Dialogs::BadgesState();
+-		const auto notify = (state.unread || state.reaction || state.poll);
++		const auto state = computeUnreadState();
++		const auto notify = useMyUnreadInParent()
++			&& (state.chats || state.marks || state.reactions || state.polls);
+ 		const auto notifier = unreadStateChangeNotifier(notify);
+ 		Thread::setMuted(muted);
+ 	}
+@@ -2847,13 +2851,96 @@ Dialogs::UnreadState History::chatListUnreadState() const {
+ 	return computeUnreadState();
+ }
+ 
++void History::refreshLocalIgnoreBadge(not_null<HistoryItem*> item) {
++	if (!item->isEmpty() && item->isLocallyIgnored()) {
++		_locallyIgnoredItems.emplace(item);
++	} else {
++		_locallyIgnoredItems.remove(item);
++	}
++	updateChatListEntryPostponed();
++	if (const auto topic = item->topic()) {
++		topic->updateChatListEntryPostponed();
++	} else if (const auto sublist = peer->monoforumSublistFor(
++			item->sublistPeerId())) {
++		sublist->updateChatListEntryPostponed();
++	}
++	if (isLinkedCommunityMember()) {
++		_communityInfo->oneUnreadStateChanged();
++	}
++}
++
++Dialogs::UnreadState History::visibleBadgeState(
++		not_null<const Data::Thread*> thread,
++		Dialogs::UnreadState state) const {
++	if (_locallyIgnoredItems.empty() || (!state.messages && !state.mentions)) {
++		return state;
++	}
++	// Forum parents count unread topics, not individual messages.
++	auto hidden = base::flat_map<
++		const Data::Thread*,
++		Data::LocalIgnoreCounts>();
++	const auto forum = peer->forum();
++	const auto monoforum = peer->monoforum();
++	for (const auto item : _locallyIgnoredItems) {
++		const Data::Thread *target = this;
++		if (forum) {
++			target = item->topic();
++		} else if (monoforum) {
++			target = peer->monoforumSublistFor(item->sublistPeerId());
++		}
++		if (!target
++			|| (thread != this && target != thread)
++			|| (target != thread && !target->inChatList())) {
++			continue;
++		}
++		const auto unread = state.messages && target->isServerSideUnread(item);
++		const auto mentions = target->unreadMentions();
++		const auto mention = state.mentions && item->isUnreadMention()
++			&& (mentions.loadedCount() < mentions.count()
++				|| target->unreadMentionsIds().contains(item->id));
++		if (unread || mention) {
++			hidden[target].add(unread, mention);
++		}
++	}
++	for (const auto &[target, counts] : hidden) {
++		const auto raw = (target == thread)
++			? state
++			: target->chatListUnreadState();
++		const auto visible = counts.visibleMessages(raw.messages);
++		const auto removed = std::min(state.messages, raw.messages - visible);
++		state.messages -= removed;
++		if (target->muted()) {
++			state.messagesMuted = std::max(0, state.messagesMuted - removed);
++		}
++		if (raw.messages && !visible && state.chats) {
++			--state.chats;
++			if (target->muted() && state.chatsMuted) {
++				--state.chatsMuted;
++			}
++		}
++		if (raw.mentions && state.mentions
++			&& !counts.hasVisibleMention(target->unreadMentions().count())) {
++			--state.mentions;
++		}
++	}
++	return state;
++}
++
+ Dialogs::BadgesState History::chatListBadgesState() const {
+ 	const auto channel = peer->asChannel();
+ 	if (channel && channel->isCommunity()) {
+ 		if (const auto info = channel->communityInfo()) {
+ 			auto state = Dialogs::UnreadState();
+ 			for (const auto &history : info->histories()) {
+-				state += history->chatListUnreadState();
++				if (const auto forum = history->peer->forum()) {
++					state += AdjustedForumUnreadState(history->visibleBadgeState(
++						history,
++						forum->topicsList()->unreadState()));
++				} else {
++					state += history->visibleBadgeState(
++						history,
++						history->chatListUnreadState());
++				}
+ 			}
+ 			return Dialogs::BadgesForUnread(
+ 				state,
+@@ -2864,13 +2951,15 @@ Dialogs::BadgesState History::chatListBadgesState() const {
+ 	} else if (const auto forum = peer->forum()) {
+ 		return adjustBadgesStateByFolder(
+ 			Dialogs::BadgesForUnread(
+-				forum->topicsList()->unreadState(),
++				visibleBadgeState(this, forum->topicsList()->unreadState()),
+ 				Dialogs::CountInBadge::Chats,
+ 				Dialogs::IncludeInBadge::UnmutedOrAll));
+ 	} else if (const auto monoforum = peer->monoforum()) {
+ 		return adjustBadgesStateByFolder(
+ 			Dialogs::BadgesForUnread(
+-				withMyMuted(monoforum->chatsList()->unreadState()),
++				withMyMuted(visibleBadgeState(
++					this,
++					monoforum->chatsList()->unreadState())),
+ 				Dialogs::CountInBadge::Chats,
+ 				Dialogs::IncludeInBadge::All));
+ 	}
+@@ -2880,7 +2969,7 @@ Dialogs::BadgesState History::chatListBadgesState() const {
+ Dialogs::BadgesState History::computeBadgesState() const {
+ 	return adjustBadgesStateByFolder(
+ 		Dialogs::BadgesForUnread(
+-			computeUnreadState(),
++			visibleBadgeState(this, computeUnreadState()),
+ 			Dialogs::CountInBadge::Messages,
+ 			Dialogs::IncludeInBadge::All));
+ }
+diff --git a/Telegram/SourceFiles/history/history.h b/Telegram/SourceFiles/history/history.h
+index 7d043d03b5fe1f46ce13d2324b7acfacbd8f1f99..8577371b9911fba2d7864968b0dd0d1a2953954a 100644
+--- a/Telegram/SourceFiles/history/history.h
++++ b/Telegram/SourceFiles/history/history.h
+@@ -425,6 +425,10 @@ public:
+ 	bool shouldBeInChatList() const override;
+ 	Dialogs::UnreadState chatListUnreadState() const override;
+ 	Dialogs::BadgesState chatListBadgesState() const override;
++	[[nodiscard]] Dialogs::UnreadState visibleBadgeState(
++		not_null<const Data::Thread*> thread,
++		Dialogs::UnreadState state) const;
++	void refreshLocalIgnoreBadge(not_null<HistoryItem*> item);
+ 	HistoryItem *chatListMessage() const override;
+ 	bool chatListMessageKnown() const override;
+ 	[[nodiscard]] HistoryItem *chatListPreviewMessage() const;
+@@ -711,6 +715,7 @@ private:
+ 	std::optional<HistoryItem*> _lastMessage;
+ 	std::optional<HistoryItem*> _lastServerMessage;
+ 	base::flat_set<not_null<HistoryItem*>> _clientSideMessages;
++	base::flat_set<not_null<HistoryItem*>> _locallyIgnoredItems;
+ 	std::unordered_set<std::unique_ptr<HistoryItem>> _items;
+ 
+ 	std::unique_ptr<Data::HistoryMessages> _messages;
 diff --git a/Telegram/SourceFiles/history/history_item.cpp b/Telegram/SourceFiles/history/history_item.cpp
-index 4e4b56b12c3aedaf9ce0aae6d9e3ed07361e998d..ee8254b10272f992c0b6f676bf24a5a7ba7d79ce 100644
+index 4e4b56b12c3aedaf9ce0aae6d9e3ed07361e998d..c14c552cb3bb3e5b758236994f8f438967c6e3c9 100644
 --- a/Telegram/SourceFiles/history/history_item.cpp
 +++ b/Telegram/SourceFiles/history/history_item.cpp
 @@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -307,7 +569,7 @@ index 4e4b56b12c3aedaf9ce0aae6d9e3ed07361e998d..ee8254b10272f992c0b6f676bf24a5a7
  	} else if (GetServiceDependentData()) {
  		updateServiceDependent(true);
  	}
-@@ -2351,8 +2360,45 @@ bool HistoryItem::canLookupMessageAuthor() const {
+@@ -2351,8 +2360,46 @@ bool HistoryItem::canLookupMessageAuthor() const {
  		&& _from->isChannel();
  }
  
@@ -343,6 +605,7 @@ index 4e4b56b12c3aedaf9ce0aae6d9e3ed07361e998d..ee8254b10272f992c0b6f676bf24a5a7
 +}
 +
 +void HistoryItem::refreshLocalIgnore() {
++	_history->refreshLocalIgnoreBadge(this);
 +	invalidateChatListEntry();
 +	_history->owner().requestItemViewRefresh(this);
 +}
@@ -354,7 +617,7 @@ index 4e4b56b12c3aedaf9ce0aae6d9e3ed07361e998d..ee8254b10272f992c0b6f676bf24a5a7
  		return true;
  	} else if (const auto forwarded = Get<HistoryMessageForwarded>()) {
  		if (forwarded->imported) {
-@@ -3623,6 +3669,7 @@ bool HistoryItem::canDeleteForEveryone(TimeId now) const {
+@@ -3623,6 +3670,7 @@ bool HistoryItem::canDeleteForEveryone(TimeId now) const {
  bool HistoryItem::canBeSelected() const {
  	return (isRegular() || isEphemeral())
  		&& !isService()
@@ -362,7 +625,7 @@ index 4e4b56b12c3aedaf9ce0aae6d9e3ed07361e998d..ee8254b10272f992c0b6f676bf24a5a7
  		&& !IsAnchoredEphemeral(this);
  }
  
-@@ -5029,6 +5076,9 @@ const HiddenSenderInfo *HistoryItem::savedFromHiddenSenderInfo() const {
+@@ -5029,6 +5077,9 @@ const HiddenSenderInfo *HistoryItem::savedFromHiddenSenderInfo() const {
  
  TextWithEntities HistoryItem::notificationText(
  		NotificationTextOptions options) const {
@@ -372,7 +635,7 @@ index 4e4b56b12c3aedaf9ce0aae6d9e3ed07361e998d..ee8254b10272f992c0b6f676bf24a5a7
  	auto result = [&] {
  		const auto unavailable = computeUnavailableReason();
  		if (!unavailable.isEmpty()) {
-@@ -5064,7 +5114,9 @@ TextWithEntities HistoryItem::notificationText(
+@@ -5064,7 +5115,9 @@ TextWithEntities HistoryItem::notificationText(
  }
  
  ItemPreview HistoryItem::toPreview(ToPreviewOptions options) const {
@@ -607,10 +870,10 @@ index 77bdf20b971eae5359e3f6528928978db8fa5586..10c33d2c6e8a58ab6867ac56ec486648
  		rpl::mappers::_1 > 0);
 diff --git a/Telegram/SourceFiles/tests/test_local_ignore.cpp b/Telegram/SourceFiles/tests/test_local_ignore.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..198f278daff6339c6a0cf3203ccd049d58f76955
+index 0000000000000000000000000000000000000000..b487249c5dd0b4d65340844fcae0303e393a4b6e
 --- /dev/null
 +++ b/Telegram/SourceFiles/tests/test_local_ignore.cpp
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,82 @@
 +/*
 +This file is part of Telegram Desktop,
 +the official desktop application for the Telegram messaging service.
@@ -630,6 +893,21 @@ index 0000000000000000000000000000000000000000..198f278daff6339c6a0cf3203ccd049d
 +		|| Main::IsQuietChatOwner(705032705, false)
 +		|| Main::IsQuietChatOwner(0, false)) {
 +		std::fprintf(stderr, "Incorrect QuietChat account authorization.\n");
++		return 1;
++	}
++	auto hidden = Data::LocalIgnoreCounts();
++	hidden.add(true, true);
++	hidden.add(true, false);
++	if (hidden.visibleMessages(3) != 1
++		|| hidden.visibleMessages(1) != 0
++		|| hidden.hasVisibleMention(1)
++		|| !hidden.hasVisibleMention(2)) {
++		std::fprintf(stderr, "Incorrect mixed chat badges.\n");
++		return 1;
++	}
++	hidden.add(false, true);
++	if (hidden.visibleMessages(3) != 1 || hidden.hasVisibleMention(2)) {
++		std::fprintf(stderr, "Mention state must be independent of reads.\n");
 +		return 1;
 +	}
 +	const auto users = Data::ParseLocalIgnoreList(
