@@ -1,0 +1,791 @@
+diff --git a/README.md b/README.md
+index dd2eb7983004cc17d4fb301c5976cbe99c2b5bdd..057cb2eb5d92ade1cdb1043f58bcee1ed7b623e6 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,22 @@
+-# [Telegram Desktop][telegram_desktop] – Official Messenger
++# QuietChat - unofficial Telegram Desktop fork
++
++Based on [Telegram Desktop 7.5.4](https://github.com/telegramdesktop/tdesktop/releases/tag/v7.5.4).
++QuietChat accepts only the configured production Telegram account. For a
++native build, set `QUIETCHAT_OWNER_SHA256` in CMake to the lowercase SHA-256
++hex digest of the numeric Telegram user ID in decimal, without a newline.
++This is a client-side restriction, not access control on the download.
++
++Choose **Ignore locally** in a user's profile menu or edit numeric user IDs
++under **Settings > Privacy and Security > Locally ignored users**.
++
++Incoming messages from ignored users and direct replies to them are hidden
++when Telegram can identify the original sender. Your own messages and later
++replies to other participants stay visible. Remove an ID or choose **Stop
++ignoring locally** to restore the messages and replies.
++The list is stored locally for this account. It does not block or report
++anyone, delete messages, or change server-side unread counts.
++
++## Upstream Telegram Desktop
+ 
+ This is the complete source code and the build instructions for the official [Telegram][telegram] messenger desktop client, based on the [Telegram API][telegram_api] and the [MTProto][telegram_proto] secure protocol.
+ 
+diff --git a/Telegram/CMakeLists.txt b/Telegram/CMakeLists.txt
+index 7152f84a84b6b63288223f9c6ff6b431fffcb083..62e1f817561e984bd2f5df98842442bf463bbd3b 100644
+--- a/Telegram/CMakeLists.txt
++++ b/Telegram/CMakeLists.txt
+@@ -886,6 +886,7 @@ PRIVATE
+     data/data_history_messages.cpp
+     data/data_history_messages.h
+     data/data_lastseen_status.h
++    data/data_local_ignore.h
+     data/data_location.cpp
+     data/data_location.h
+     data/data_media_preload.cpp
+@@ -1766,6 +1767,7 @@ PRIVATE
+     layout/layout_item_base.h
+     main/main_account.cpp
+     main/main_account.h
++    main/quietchat_owner.h
+     main/main_app_config.cpp
+     main/main_app_config.h
+     main/main_app_config_values.cpp
+@@ -3251,8 +3253,14 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR}/Telegram PREFIX Resources FILES ${
+ 
+ target_include_directories(Telegram PRIVATE ${src_loc})
+ 
++string(LENGTH "${QUIETCHAT_OWNER_SHA256}" quietchat_owner_length)
++if (NOT quietchat_owner_length EQUAL 64 OR NOT "${QUIETCHAT_OWNER_SHA256}" MATCHES "^[0-9a-f]+$")
++    message(FATAL_ERROR "QuietChat requires QUIETCHAT_OWNER_SHA256 for the permitted Telegram account.")
++endif()
++
+ target_compile_definitions(Telegram
+ PRIVATE
++    QUIETCHAT_OWNER_SHA256="${QUIETCHAT_OWNER_SHA256}"
+     TDESKTOP_API_ID=${TDESKTOP_API_ID}
+     TDESKTOP_API_HASH=${TDESKTOP_API_HASH}
+     G_LOG_DOMAIN="Telegram"
+diff --git a/Telegram/Resources/langs/lang.strings b/Telegram/Resources/langs/lang.strings
+index 5f6d2e25b4302edb87fd33f529ac60a369547869..a6e6eef84129743974d7129df9c00d893a092ad1 100644
+--- a/Telegram/Resources/langs/lang.strings
++++ b/Telegram/Resources/langs/lang.strings
+@@ -412,6 +412,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ "lng_start_msgs" = "Start Messaging";
+ 
+ "lng_intro_next" = "Next";
++"lng_quietchat_owner_only" = "This QuietChat build is restricted to its owner's Telegram account.";
+ "lng_intro_finish" = "Sign Up";
+ "lng_intro_submit" = "Submit";
+ 
+@@ -1362,6 +1363,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ "lng_tooltip_psa_default" = "This message provides you with a public service announcement.";
+ 
+ "lng_settings_blocked_users" = "Blocked users";
++"lng_local_ignore_title" = "Locally ignored users";
++"lng_local_ignore_ids" = "User IDs";
++"lng_local_ignore_about" = "Hide incoming messages from these users and direct replies to them. Their message notifications are silenced for this account on this device only. This does not block anyone. Separate numeric user IDs with spaces, commas or new lines. Remove an ID to show messages and replies again.";
++"lng_local_ignore_invalid" = "Enter positive numeric user IDs only, excluding your own ID.";
++"lng_local_ignore_add" = "Ignore locally";
++"lng_local_ignore_remove" = "Stop ignoring locally";
++"lng_local_ignore_preview" = "Message hidden locally";
+ "lng_settings_no_blocked_users" = "None";
+ "lng_settings_show_sessions" = "Active sessions";
+ "lng_settings_export_data" = "Export Telegram data";
+diff --git a/Telegram/SourceFiles/core/version.h b/Telegram/SourceFiles/core/version.h
+index a1904dd05d798ab301542f9513428ffe613c56d3..02e2b749579cc39db5f173c02a02ba2925943830 100644
+--- a/Telegram/SourceFiles/core/version.h
++++ b/Telegram/SourceFiles/core/version.h
+@@ -20,7 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ // used in Updater.cpp and Setup.iss for Windows
+ constexpr auto AppId = "{53F49750-6209-4FBF-9CA8-7A333C87D1ED}"_cs;
+ constexpr auto AppNameOld = "Telegram Win (Unofficial)"_cs;
+-constexpr auto AppName = "Telegram Desktop"_cs;
++constexpr auto AppName = "QuietChat"_cs;
+ constexpr auto AppFile = "Telegram"_cs;
+ constexpr auto AppVersion = 7005004;
+ constexpr auto AppVersionStr = "7.5.4";
+diff --git a/Telegram/SourceFiles/data/data_local_ignore.h b/Telegram/SourceFiles/data/data_local_ignore.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..36357d613d9af296adc9d1d05cf4fb9663be3b7a
+--- /dev/null
++++ b/Telegram/SourceFiles/data/data_local_ignore.h
+@@ -0,0 +1,62 @@
++/*
++This file is part of Telegram Desktop,
++the official desktop application for the Telegram messaging service.
++
++For license and copyright information please follow this link:
++https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
++*/
++#pragma once
++
++#include "base/flat_set.h"
++#include "data/data_peer_id.h"
++
++#include <QtCore/QRegularExpression>
++#include <QtCore/QStringList>
++#include <optional>
++
++namespace Data {
++
++struct LocalIgnoreTargets {
++	PeerId sender = 0;
++	PeerId replyTo = 0;
++
++	[[nodiscard]] bool matches(const base::flat_set<UserId> &users) const {
++		return users.contains(peerToUser(sender))
++			|| (replyTo && users.contains(peerToUser(replyTo)));
++	}
++};
++
++[[nodiscard]] inline auto ParseLocalIgnoreList(
++		const QString &text,
++		UserId self = {})
++-> std::optional<base::flat_set<UserId>> {
++	static const auto separators = QRegularExpression(u"[,\\s]+"_q);
++	auto result = base::flat_set<UserId>();
++	for (const auto &token : text.split(separators, Qt::SkipEmptyParts)) {
++		auto ok = false;
++		const auto id = token.toULongLong(&ok);
++		if (!ok
++			|| !id
++			|| id == self.bare
++			|| id > PeerId::kChatTypeMask
++			|| !token.front().isDigit()) {
++			return std::nullopt;
++		}
++		result.emplace(id);
++	}
++	if (result.empty() && !text.trimmed().isEmpty()) {
++		return std::nullopt;
++	}
++	return result;
++}
++
++[[nodiscard]] inline QString FormatLocalIgnoreList(
++		const base::flat_set<UserId> &users) {
++	auto lines = QStringList();
++	for (const auto id : users) {
++		lines.push_back(QString::number(id.bare));
++	}
++	return lines.join('\n');
++}
++
++} // namespace Data
+diff --git a/Telegram/SourceFiles/data/data_session.cpp b/Telegram/SourceFiles/data/data_session.cpp
+index 19f037634262ecb5d4e339e5765b51e11f9b3547..a4537a51770559c46b0a8e49f8157f060d0501dd 100644
+--- a/Telegram/SourceFiles/data/data_session.cpp
++++ b/Telegram/SourceFiles/data/data_session.cpp
+@@ -49,6 +49,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "data/data_game.h"
+ #include "data/data_group_call.h"
+ #include "data/data_histories.h"
++#include "data/data_local_ignore.h"
+ #include "data/data_media_rotation.h"
+ #include "data/data_message_reactions.h"
+ #include "data/data_peer_values.h"
+@@ -127,6 +128,7 @@ namespace {
+ }
+ 
+ 
++constexpr auto kLocalIgnorePref = "local-ignore-users";
+ constexpr auto kNextForUpgradeGiftTimeout = 5 * crl::time(1000);
+ constexpr auto kMaxServiceNotificationMessageSize = 4096;
+ constexpr auto kUnloadHeavyPartsPages = 2;
+@@ -384,6 +386,12 @@ Session::Session(not_null<Main::Session*> session)
+ , _chatbots(std::make_unique<Chatbots>(this))
+ , _businessInfo(std::make_unique<BusinessInfo>(this))
+ , _shortcutMessages(std::make_unique<ShortcutMessages>(this)) {
++	if (auto ids = ParseLocalIgnoreList(
++			session->local().readPref<QString>(kLocalIgnorePref))) {
++		_locallyIgnoredUsers = std::move(*ids);
++	} else {
++		LOG(("App Error: Invalid local ignore list."));
++	}
+ 	_cache->open(_session->local().cacheKey());
+ 	_bigFileCache->open(_session->local().cacheBigFileKey());
+ 
+@@ -508,6 +516,34 @@ Session::Session(not_null<Main::Session*> session)
+ 	}, _lifetime);
+ }
+ 
++void Session::setLocallyIgnoredUsers(base::flat_set<UserId> users) {
++	if (_locallyIgnoredUsers == users) {
++		return;
++	}
++	const auto previous = std::exchange(
++		_locallyIgnoredUsers,
++		std::move(users));
++	session().local().writePref<QString>(
++		kLocalIgnorePref,
++		FormatLocalIgnoreList(_locallyIgnoredUsers));
++
++	auto affected = std::vector<FullMsgId>();
++	for (const auto &[peer, messages] : _messages) {
++		for (const auto &[id, item] : messages) {
++			const auto targets = item->localIgnoreTargets();
++			if (targets.matches(previous)
++				!= targets.matches(_locallyIgnoredUsers)) {
++				affected.push_back(item->fullId());
++			}
++		}
++	}
++	for (const auto id : affected) {
++		if (const auto item = message(id)) {
++			item->refreshLocalIgnore();
++		}
++	}
++}
++
+ void Session::subscribeForTopicRepliesLists() {
+ 	repliesReadTillUpdates(
+ 	) | rpl::on_next([=](const RepliesReadTillUpdate &update) {
+diff --git a/Telegram/SourceFiles/data/data_session.h b/Telegram/SourceFiles/data/data_session.h
+index 2fb5be7971717c049ae653e3d61956eb89803a0d..043c4b2ac2544628c2d7746156a77a48cbf5f060 100644
+--- a/Telegram/SourceFiles/data/data_session.h
++++ b/Telegram/SourceFiles/data/data_session.h
+@@ -272,6 +272,11 @@ public:
+ 	[[nodiscard]] Storage::Cache::Database &cache();
+ 	[[nodiscard]] Storage::Cache::Database &cacheBigFile();
+ 
++	[[nodiscard]] const base::flat_set<UserId> &locallyIgnoredUsers() const {
++		return _locallyIgnoredUsers;
++	}
++	void setLocallyIgnoredUsers(base::flat_set<UserId> users);
++
+ 	[[nodiscard]] not_null<PeerData*> peer(PeerId id);
+ 	[[nodiscard]] not_null<PeerData*> peer(UserId id) = delete;
+ 	[[nodiscard]] not_null<UserData*> user(UserId id);
+@@ -1212,6 +1217,7 @@ private:
+ 		const MTPVector<MTPMessageEntity> &entities);
+ 
+ 	const not_null<Main::Session*> _session;
++	base::flat_set<UserId> _locallyIgnoredUsers;
+ 
+ 	Storage::DatabasePointer _cache;
+ 	Storage::DatabasePointer _bigFileCache;
+diff --git a/Telegram/SourceFiles/history/history_item.cpp b/Telegram/SourceFiles/history/history_item.cpp
+index 4e4b56b12c3aedaf9ce0aae6d9e3ed07361e998d..ee8254b10272f992c0b6f676bf24a5a7ba7d79ce 100644
+--- a/Telegram/SourceFiles/history/history_item.cpp
++++ b/Telegram/SourceFiles/history/history_item.cpp
+@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "data/data_group_call.h" // Data::GroupCall::id().
+ #include "data/data_histories.h"
+ #include "data/data_history_messages.h"
++#include "data/data_local_ignore.h"
+ #include "data/data_message_reactions.h"
+ #include "data/data_photo.h"
+ #include "data/data_poll.h" // PollData::publicVotes.
+@@ -1116,12 +1117,16 @@ auto HistoryItem::GetServiceDependentData() const
+ 
+ void HistoryItem::dependencyItemRemoved(not_null<HistoryItem*> dependency) {
+ 	if (const auto reply = Get<HistoryMessageReply>()) {
++		const auto wasIgnored = isLocallyIgnored();
+ 		const auto documentId = reply->replyToDocumentId;
+ 		reply->itemRemoved(this, dependency);
+ 		if (documentId != reply->replyToDocumentId
+ 			&& generateLocalEntitiesByReply()) {
+ 			_history->owner().requestItemTextRefresh(this);
+ 		}
++		if (wasIgnored != isLocallyIgnored()) {
++			refreshLocalIgnore();
++		}
+ 	} else {
+ 		clearDependencyMessage();
+ 		updateDependentServiceText();
+@@ -1142,6 +1147,7 @@ void HistoryItem::dependencyStoryRemoved(
+ 
+ void HistoryItem::updateDependencyItem() {
+ 	if (const auto reply = Get<HistoryMessageReply>()) {
++		const auto wasIgnored = isLocallyIgnored();
+ 		const auto documentId = reply->replyToDocumentId;
+ 		const auto webpageId = reply->replyToWebPageId;
+ 		reply->updateData(this, true);
+@@ -1150,6 +1156,9 @@ void HistoryItem::updateDependencyItem() {
+ 		if (mediaIdChanged && generateLocalEntitiesByReply()) {
+ 			_history->owner().requestItemTextRefresh(this);
+ 		}
++		if (wasIgnored != isLocallyIgnored()) {
++			refreshLocalIgnore();
++		}
+ 	} else if (GetServiceDependentData()) {
+ 		updateServiceDependent(true);
+ 	}
+@@ -2351,8 +2360,45 @@ bool HistoryItem::canLookupMessageAuthor() const {
+ 		&& _from->isChannel();
+ }
+ 
++Data::LocalIgnoreTargets HistoryItem::localIgnoreTargets() const {
++	if (!isRegular() || out() || isService() || isSponsored()) {
++		return {};
++	}
++	auto result = Data::LocalIgnoreTargets{ .sender = _from->id };
++	const auto reply = Get<HistoryMessageReply>();
++	if (!reply || reply->storyId()) {
++		return result;
++	}
++	// A forum post can reference its topic root without replying to it.
++	if (reply->topicPost()
++		&& reply->messageId() == reply->topMessageId()
++		&& !reply->manualQuote()
++		&& !reply->external()) {
++		return result;
++	}
++	if (const auto target = reply->resolvedMessage.get()) {
++		if (!target->out() && !target->isService()) {
++			result.replyTo = target->from()->id;
++		}
++	} else {
++		result.replyTo = reply->fields().externalSenderId;
++	}
++	return result;
++}
++
++bool HistoryItem::isLocallyIgnored() const {
++	const auto &users = _history->owner().locallyIgnoredUsers();
++	return !users.empty() && localIgnoreTargets().matches(users);
++}
++
++void HistoryItem::refreshLocalIgnore() {
++	invalidateChatListEntry();
++	_history->owner().requestItemViewRefresh(this);
++}
++
+ bool HistoryItem::skipNotification() const {
+-	if (isSilent() && (_flags & MessageFlag::IsContactSignUp)) {
++	if (isLocallyIgnored()
++		|| (isSilent() && (_flags & MessageFlag::IsContactSignUp))) {
+ 		return true;
+ 	} else if (const auto forwarded = Get<HistoryMessageForwarded>()) {
+ 		if (forwarded->imported) {
+@@ -3623,6 +3669,7 @@ bool HistoryItem::canDeleteForEveryone(TimeId now) const {
+ bool HistoryItem::canBeSelected() const {
+ 	return (isRegular() || isEphemeral())
+ 		&& !isService()
++		&& !isLocallyIgnored()
+ 		&& !IsAnchoredEphemeral(this);
+ }
+ 
+@@ -5029,6 +5076,9 @@ const HiddenSenderInfo *HistoryItem::savedFromHiddenSenderInfo() const {
+ 
+ TextWithEntities HistoryItem::notificationText(
+ 		NotificationTextOptions options) const {
++	if (isLocallyIgnored()) {
++		return tr::lng_local_ignore_preview(tr::now, tr::italic);
++	}
+ 	auto result = [&] {
+ 		const auto unavailable = computeUnavailableReason();
+ 		if (!unavailable.isEmpty()) {
+@@ -5064,7 +5114,9 @@ TextWithEntities HistoryItem::notificationText(
+ }
+ 
+ ItemPreview HistoryItem::toPreview(ToPreviewOptions options) const {
+-	if (isService()) {
++	if (isLocallyIgnored()) {
++		return { .text = tr::lng_local_ignore_preview(tr::now, tr::italic) };
++	} else if (isService()) {
+ 		const_cast<HistoryItem*>(this)->resolveDependent();
+ 
+ 		// Don't show small media for service messages (chat photo changed).
+diff --git a/Telegram/SourceFiles/history/history_item.h b/Telegram/SourceFiles/history/history_item.h
+index 95220aba56aa44a1719ba91817abbbbbd949abbe..8d6877c05eb8572b1656c7139b23ac017bc7fee7 100644
+--- a/Telegram/SourceFiles/history/history_item.h
++++ b/Telegram/SourceFiles/history/history_item.h
+@@ -53,6 +53,7 @@ struct MessagePosition;
+ struct RecentReaction;
+ struct MessageReactionsTopPaid;
+ struct ReactionId;
++struct LocalIgnoreTargets;
+ class Media;
+ struct MessageReaction;
+ class MessageReactions;
+@@ -211,6 +212,9 @@ public:
+ 	[[nodiscard]] TimeId scheduleRepeatPeriod() const;
+ 	[[nodiscard]] bool isSponsored() const;
+ 	[[nodiscard]] bool canLookupMessageAuthor() const;
++	[[nodiscard]] Data::LocalIgnoreTargets localIgnoreTargets() const;
++	[[nodiscard]] bool isLocallyIgnored() const;
++	void refreshLocalIgnore();
+ 	[[nodiscard]] bool skipNotification() const;
+ 	[[nodiscard]] bool isUserpicSuggestion() const;
+ 	[[nodiscard]] bool isSavedMusicItem() const;
+diff --git a/Telegram/SourceFiles/history/view/history_view_element.cpp b/Telegram/SourceFiles/history/view/history_view_element.cpp
+index 0d743045766b6b55ee6e9208f05fd48a60845e68..f3d825fcd68a156b284f42462c00d94dca188d8a 100644
+--- a/Telegram/SourceFiles/history/view/history_view_element.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_element.cpp
+@@ -1655,7 +1655,7 @@ bool Element::isHiddenByGroup() const {
+ }
+ 
+ bool Element::isHidden() const {
+-	return isHiddenByGroup();
++	return isHiddenByGroup() || data()->isLocallyIgnored();
+ }
+ 
+ void Element::overrideMedia(std::unique_ptr<Media> media) {
+diff --git a/Telegram/SourceFiles/intro/intro_step.cpp b/Telegram/SourceFiles/intro/intro_step.cpp
+index 0cdda6ce958335bcd59434ba1339e65b26933cf6..5ec95f93831af880d81d64143021047022ccc4d1 100644
+--- a/Telegram/SourceFiles/intro/intro_step.cpp
++++ b/Telegram/SourceFiles/intro/intro_step.cpp
+@@ -16,7 +16,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "data/data_chat_filters.h"
+ #include "data/data_session.h"
+ #include "data/data_user.h"
+-#include "intro/intro_signup.h"
+ #include "intro/intro_widget.h"
+ #include "lang/lang_cloud_manager.h"
+ #include "lang/lang_instance.h"
+@@ -26,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "main/main_domain.h"
+ #include "main/main_session.h"
+ #include "main/main_session_settings.h"
++#include "main/quietchat_owner.h"
+ #include "mainwindow.h"
+ #include "storage/localstorage.h"
+ #include "storage/storage_account.h"
+@@ -167,17 +167,8 @@ void Step::finish(const MTPauth_Authorization &auth, QImage &&photo) {
+ 			return;
+ 		}
+ 		finish(data.vuser(), std::move(photo));
+-	}, [&](const MTPDauth_authorizationSignUpRequired &data) {
+-		if (const auto terms = data.vterms_of_service()) {
+-			terms->match([&](const MTPDhelp_termsOfService &data) {
+-				getData()->termsLock = Window::TermsLock::FromMTP(
+-					nullptr,
+-					data);
+-			});
+-		} else {
+-			getData()->termsLock = Window::TermsLock();
+-		}
+-		goReplace<SignupWidget>(Animate::Forward);
++	}, [&](const MTPDauth_authorizationSignUpRequired &) {
++		showError(tr::lng_quietchat_owner_only());
+ 	});
+ }
+ 
+@@ -192,6 +183,14 @@ void Step::finish(const MTPUser &user, QImage &&photo) {
+ 		return;
+ 	}
+ 
++	if (!Main::IsQuietChatOwner(
++			user.c_user().vid().v,
++			_account->mtp().isTestMode())) {
++		showError(tr::lng_quietchat_owner_only());
++		_account->logOut();
++		return;
++	}
++
+ 	// Check if such account is authorized already.
+ 	for (const auto &[index, existing] : Core::App().domain().accounts()) {
+ 		const auto raw = existing.get();
+diff --git a/Telegram/SourceFiles/main/main_account.cpp b/Telegram/SourceFiles/main/main_account.cpp
+index 9c3bc0a743a2f43735fa3402fdb6c66feb97ba70..3d8ee518c07ea97a639242cd77d631391fd3a975 100644
+--- a/Telegram/SourceFiles/main/main_account.cpp
++++ b/Telegram/SourceFiles/main/main_account.cpp
+@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "main/main_domain.h"
+ #include "main/main_session.h"
+ #include "main/main_session_settings.h"
++#include "main/quietchat_owner.h"
+ #include "mainwidget.h"
+ #include "media/audio/media_audio.h"
+ #include "mtproto/mtproto_config.h"
+@@ -125,11 +126,9 @@ void Account::watchSessionChanges() {
+ 
+ uint64 Account::willHaveSessionUniqueId(MTP::Config *config) const {
+ 	// See also Session::uniqueId.
+-	if (!_sessionUserId) {
+-		return 0;
+-	}
+-	return _sessionUserId.bare
+-		| (config && config->isTestMode() ? 0x0100'0000'0000'0000ULL : 0ULL);
++	return IsQuietChatOwner(
++		_sessionUserId.bare,
++		config && config->isTestMode()) ? _sessionUserId.bare : 0;
+ }
+ 
+ void Account::createSession(
+@@ -432,6 +431,13 @@ void Account::setMtpAuthorization(const QByteArray &serialized) {
+ void Account::startMtp(std::unique_ptr<MTP::Config> config) {
+ 	Expects(!_mtp);
+ 
++	if (_sessionUserId && !willHaveSessionUniqueId(config.get())) {
++		LOG(("QuietChat: refusing to restore a different account."));
++		destroySession(DestroyReason::Quitting);
++		_mtpFields.keys.clear();
++		_mtpKeysToDestroy.clear();
++	}
++
+ 	auto fields = base::take(_mtpFields);
+ 	fields.config = std::move(config);
+ 	fields.deviceModel = Platform::DeviceModelPretty();
+diff --git a/Telegram/SourceFiles/main/quietchat_owner.h b/Telegram/SourceFiles/main/quietchat_owner.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c7a236d330474502023db24145501099eef44759
+--- /dev/null
++++ b/Telegram/SourceFiles/main/quietchat_owner.h
+@@ -0,0 +1,16 @@
++#pragma once
++
++#include <QtCore/QByteArray>
++#include <QtCore/QCryptographicHash>
++
++namespace Main {
++
++[[nodiscard]] inline bool IsQuietChatOwner(quint64 id, bool testMode) {
++	return !testMode
++		&& id > 0
++		&& QCryptographicHash::hash(
++			QByteArray::number(id),
++			QCryptographicHash::Sha256).toHex() == QUIETCHAT_OWNER_SHA256;
++}
++
++} // namespace Main
+diff --git a/Telegram/SourceFiles/settings/sections/settings_privacy_security.cpp b/Telegram/SourceFiles/settings/sections/settings_privacy_security.cpp
+index 77bdf20b971eae5359e3f6528928978db8fa5586..10c33d2c6e8a58ab6867ac56ec486648971698e5 100644
+--- a/Telegram/SourceFiles/settings/sections/settings_privacy_security.cpp
++++ b/Telegram/SourceFiles/settings/sections/settings_privacy_security.cpp
+@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "data/components/top_peers.h"
+ #include "data/data_channel.h"
+ #include "data/data_chat.h"
++#include "data/data_local_ignore.h"
+ #include "data/data_peer_values.h"
+ #include "data/data_session.h"
+ #include "history/view/media/history_view_media_common.h"
+@@ -358,6 +359,39 @@ object_ptr<Ui::BoxContent> EditCloudPasswordBox(
+ 	return result;
+ }
+ 
++void LocalIgnoreBox(
++		not_null<Ui::GenericBox*> box,
++		not_null<::Main::Session*> session) {
++	box->setTitle(tr::lng_local_ignore_title());
++	const auto text = Data::FormatLocalIgnoreList(
++		session->data().locallyIgnoredUsers());
++	const auto field = box->addRow(
++		object_ptr<Ui::InputField>(
++			box,
++			st::defaultInputField,
++			Ui::InputField::Mode::MultiLine,
++			tr::lng_local_ignore_ids(),
++			TextWithTags{ text }),
++		st::boxRowPadding + QMargins(0, 0, 0, st::settingsPrivacySkip));
++	field->setInputMethodHints(
++		Qt::ImhFormattedNumbersOnly | Qt::ImhNoPredictiveText);
++	Ui::AddDividerText(box->verticalLayout(), tr::lng_local_ignore_about());
++	box->setFocusCallback([=] { field->setFocusFast(); });
++	box->addButton(tr::lng_settings_save(), [=] {
++		auto ids = Data::ParseLocalIgnoreList(
++			field->getLastText(),
++			session->userId());
++		if (!ids) {
++			field->showError();
++			box->showToast(tr::lng_local_ignore_invalid(tr::now));
++			return;
++		}
++		session->data().setLocallyIgnoredUsers(std::move(*ids));
++		box->closeBox();
++	});
++	box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
++}
++
+ void OpenFileConfirmationsBox(not_null<Ui::GenericBox*> box) {
+ 	box->setTitle(tr::lng_settings_file_confirmations());
+ 
+@@ -745,6 +779,16 @@ void BuildSecuritySection(
+ 		}, builder.container()->lifetime());
+ 	}
+ 
++	builder.addButton({
++		.id = u"security/local_ignore"_q,
++		.title = tr::lng_local_ignore_title(),
++		.icon = { &st::menuIconUserHide },
++		.onClick = [=] {
++			controller->show(Box(LocalIgnoreBox, session));
++		},
++		.keywords = { u"ignore"_q, u"hide"_q, u"user id"_q },
++	});
++
+ 	auto websitesCount = session->api().websites().totalValue();
+ 	auto websitesShown = rpl::duplicate(websitesCount) | rpl::map(
+ 		rpl::mappers::_1 > 0);
+diff --git a/Telegram/SourceFiles/tests/test_local_ignore.cpp b/Telegram/SourceFiles/tests/test_local_ignore.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..198f278daff6339c6a0cf3203ccd049d58f76955
+--- /dev/null
++++ b/Telegram/SourceFiles/tests/test_local_ignore.cpp
+@@ -0,0 +1,67 @@
++/*
++This file is part of Telegram Desktop,
++the official desktop application for the Telegram messaging service.
++
++For license and copyright information please follow this link:
++https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
++*/
++#include "scheme.h"
++#include "data/data_local_ignore.h"
++#include "main/quietchat_owner.h"
++
++#include <cstdio>
++
++int main() {
++	if (!Main::IsQuietChatOwner(5000000001, false)
++		|| Main::IsQuietChatOwner(5000000001, true)
++		|| Main::IsQuietChatOwner(705032705, false)
++		|| Main::IsQuietChatOwner(0, false)) {
++		std::fprintf(stderr, "Incorrect QuietChat account authorization.\n");
++		return 1;
++	}
++	const auto users = Data::ParseLocalIgnoreList(
++		u"42, 5000000001\n42\t0017"_q);
++	if (!users
++		|| users->size() != 3
++		|| !users->contains(peerToUser(peerFromUser(UserId(5000000001))))
++		|| users->contains(peerToUser(peerFromChannel(ChannelId(42))))
++		|| Data::FormatLocalIgnoreList(*users) != u"17\n42\n5000000001"_q
++		|| Data::ParseLocalIgnoreList(Data::FormatLocalIgnoreList(*users))
++			!= users) {
++		std::fprintf(stderr, "Failed to round-trip numeric user IDs.\n");
++		return 1;
++	}
++	for (const auto &invalid : {
++			u"1,0"_q,
++			u"-42"_q,
++			u"+42"_q,
++			u"1 @name"_q,
++			u"2, 42x"_q,
++			u",,"_q,
++			u"281474976710656"_q,
++			u"18446744073709551616"_q,
++			u"1,123"_q }) {
++		if (Data::ParseLocalIgnoreList(invalid, UserId(123))) {
++			std::fprintf(stderr, "Accepted invalid ID list.\n");
++			return 1;
++		}
++	}
++	const auto cleared = Data::ParseLocalIgnoreList(u" \n "_q);
++	if (!cleared || !cleared->empty()) {
++		std::fprintf(stderr, "Could not clear the ignore list.\n");
++		return 1;
++	}
++	const auto ignored = peerFromUser(UserId(42));
++	const auto other = peerFromUser(UserId(88));
++	const auto reply = Data::LocalIgnoreTargets{ other, ignored };
++	if (!reply.matches(*users)
++		|| reply.matches(*cleared)
++		|| !Data::LocalIgnoreTargets{ ignored, other }.matches(*users)
++		|| Data::LocalIgnoreTargets{ other, {} }.matches(*users)
++		|| Data::LocalIgnoreTargets{ UserId(99), other }.matches(*users)
++		|| Data::LocalIgnoreTargets{ other, ChannelId(42) }.matches(*users)) {
++		std::fprintf(stderr, "Failed to match direct replies by user ID.\n");
++		return 1;
++	}
++	return 0;
++}
+diff --git a/Telegram/SourceFiles/window/notifications_manager.cpp b/Telegram/SourceFiles/window/notifications_manager.cpp
+index 16642c0c30fe1a4cdebac82d1a96d7ae3553cba4..0dd6972ef660f9973c0f00afac944fb521bb1ed4 100644
+--- a/Telegram/SourceFiles/window/notifications_manager.cpp
++++ b/Telegram/SourceFiles/window/notifications_manager.cpp
+@@ -862,7 +862,9 @@ void System::showGrouped() {
+ 
+ 	if (const auto session = findSession(_lastHistorySessionId)) {
+ 		const auto lastItem = session->data().message(_lastHistoryItemId);
+-		if (lastItem && allowsNotifications(session)) {
++		if (lastItem
++			&& !lastItem->isLocallyIgnored()
++			&& allowsNotifications(session)) {
+ 			_waitForAllGroupedTimer.cancel();
+ 			const auto thread = lastItem->maybeNotificationThread();
+ 			// A summary of several forwards may span threads, so skip it.
+@@ -914,7 +916,17 @@ void System::showNext() {
+ 		}
+ 		while (!i->second.empty() && i->second.begin()->first <= ms) {
+ 			const auto thread = i->first;
+-			const auto from = i->second.begin()->second.notifyBy;
++			const auto &alert = i->second.begin()->second;
++			if (alert.key.type == Data::ItemNotificationType::Message) {
++				const auto item = thread->owner().message(
++					thread->peer()->id,
++					alert.key.messageId);
++				if (item && item->isLocallyIgnored()) {
++					i->second.erase(i->second.begin());
++					continue;
++				}
++			}
++			const auto from = alert.notifyBy;
+ 			if (const auto soundId = MaybeSoundFor(thread, from)) {
+ 				alertThread = thread;
+ 				alertSoundId = soundId;
+@@ -991,7 +1003,12 @@ void System::showNext() {
+ 				continue;
+ 			}
+ 			auto current = thread->currentNotification();
+-			if (current && current->item->id != i->second.key.messageId) {
++			const auto ignored = [&] {
++				return current->type == Data::ItemNotificationType::Message
++					&& current->item->isLocallyIgnored();
++			};
++			if (current
++				&& (current->item->id != i->second.key.messageId || ignored())) {
+ 				auto j = _whenMaps.find(thread);
+ 				if (j == _whenMaps.end()) {
+ 					thread->clearNotifications();
+@@ -1000,7 +1017,7 @@ void System::showNext() {
+ 				}
+ 				do {
+ 					auto k = j->second.find(*current);
+-					if (k != j->second.cend()) {
++					if (k != j->second.cend() && !ignored()) {
+ 						i->second.key = k->first;
+ 						i->second.when = k->second;
+ 						break;
+@@ -1083,6 +1100,7 @@ void System::showNext() {
+ 					= (nextNotify->type
+ 						== Data::ItemNotificationType::Message);
+ 				const auto canNextBeGrouped = nextMessageNotification
++					&& !nextNotify->item->isLocallyIgnored()
+ 					&& ((isForwarded
+ 						&& nextNotify->item->Has<HistoryMessageForwarded>())
+ 						|| (isAlbum && nextNotify->item->groupId()));
+diff --git a/Telegram/SourceFiles/window/window_peer_menu.cpp b/Telegram/SourceFiles/window/window_peer_menu.cpp
+index 1e697c8061acc5ea991d376be7e310273a273b58..e5d41d049e58d394f958332d93eaa26ebe2dd442 100644
+--- a/Telegram/SourceFiles/window/window_peer_menu.cpp
++++ b/Telegram/SourceFiles/window/window_peer_menu.cpp
+@@ -968,6 +968,20 @@ void Filler::addBlockUser() {
+ 		|| user->isVerifyCodes()) {
+ 		return;
+ 	}
++	const auto id = peerToUser(user->id);
++	const auto ignored = user->owner().locallyIgnoredUsers().contains(id);
++	_addAction(ignored
++		? tr::lng_local_ignore_remove(tr::now)
++		: tr::lng_local_ignore_add(tr::now), [=] {
++		auto users = user->owner().locallyIgnoredUsers();
++		if (ignored) {
++			users.remove(id);
++		} else {
++			users.emplace(id);
++		}
++		user->owner().setLocallyIgnoredUsers(std::move(users));
++	}, ignored ? &st::menuIconUserShow : &st::menuIconUserHide);
++
+ 	const auto window = _controller;
+ 	const auto restartBot = _restartBot;
+ 	const auto bound = user->isBlocked();
+diff --git a/Telegram/cmake/tests.cmake b/Telegram/cmake/tests.cmake
+index 9a198178357cd98e749d2a61cd7c1b334e149a87..045a6f276a380c15c9c7895f181accfff3800010 100644
+--- a/Telegram/cmake/tests.cmake
++++ b/Telegram/cmake/tests.cmake
+@@ -4,6 +4,16 @@
+ # For license and copyright information please follow this link:
+ # https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ 
++add_executable(test_local_ignore)
++init_target(test_local_ignore "(tests)")
++nice_target_sources(test_local_ignore ${src_loc}
++PRIVATE
++    tests/test_local_ignore.cpp
++)
++target_link_libraries(test_local_ignore PRIVATE tdesktop::td_scheme)
++string(SHA256 test_owner_hash "5000000001")
++target_compile_definitions(test_local_ignore PRIVATE QUIETCHAT_OWNER_SHA256="${test_owner_hash}")
++
+ add_executable(test_stories_content)
+ init_target(test_stories_content "(tests)")
+ 

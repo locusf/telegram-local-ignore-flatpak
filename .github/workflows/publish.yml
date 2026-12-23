@@ -1,0 +1,91 @@
+name: Publish QuietChat Flatpak
+
+on:
+  workflow_dispatch:
+
+concurrency: quietchat-pages
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.FLATPAK_RUNNER || 'ubuntu-24.04' }}
+    steps:
+      - name: Check release configuration
+        env:
+          READY: ${{ secrets.TDESKTOP_API_ID != '' && secrets.TDESKTOP_API_HASH != '' && secrets.FLATPAK_SIGNING_KEY != '' && secrets.QUIETCHAT_OWNER_ID != '' }}
+        run: |
+          if [[ "$READY" != true ]]; then
+            echo "::error::Set QUIETCHAT_OWNER_ID, TDESKTOP_API_ID, TDESKTOP_API_HASH and FLATPAK_SIGNING_KEY in Actions secrets."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y flatpak flatpak-builder gnupg ostree
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Build the stable app
+        env:
+          QUIETCHAT_OWNER_ID: ${{ secrets.QUIETCHAT_OWNER_ID }}
+          TDESKTOP_API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: ./build.sh
+      - name: Sign the app and repository
+        shell: bash
+        env:
+          FLATPAK_SIGNING_KEY: ${{ secrets.FLATPAK_SIGNING_KEY }}
+          REPO_URL: https://locusf.github.io/telegram-local-ignore-flatpak/repo
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/quietchat-gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --import <<< "$FLATPAK_SIGNING_KEY"
+          unset FLATPAK_SIGNING_KEY
+          key=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" && !seen++ {print $10}')
+          test -n "$key"
+          public=$(gpg --batch --export "$key" | base64 -w0)
+          test -n "$public"
+          app=io.github.locusf.QuietChat
+          mkdir _site
+          ostree --repo=_site/repo init --mode=archive
+          flatpak build-commit-from --src-repo=repo --no-update-summary \
+            --gpg-sign="$key" _site/repo "app/$app/x86_64/stable"
+          flatpak build-update-repo --title=QuietChat --default-branch=stable \
+            --gpg-sign="$key" _site/repo
+          cat > _site/QuietChat.flatpakrepo <<EOF
+          [Flatpak Repo]
+          Title=QuietChat
+          Url=$REPO_URL
+          DefaultBranch=stable
+          GPGKey=$public
+          EOF
+          cat > _site/QuietChat.flatpakref <<EOF
+          [Flatpak Ref]
+          Title=QuietChat
+          Name=$app
+          Branch=stable
+          Url=$REPO_URL
+          SuggestRemoteName=quietchat
+          RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
+          GPGKey=$public
+          EOF
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}QuietChat.flatpakref
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

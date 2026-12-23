@@ -1,0 +1,5 @@
+/.flatpak-builder/
+/api.cmake
+/build/
+/repo/
+/*.flatpak

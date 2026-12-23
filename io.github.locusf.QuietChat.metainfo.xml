@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.locusf.QuietChat</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>QuietChat</name>
+  <developer id="io.github.locusf"><name>locusf</name></developer>
+  <url type="homepage">https://github.com/locusf</url>
+  <summary>Chat on Telegram with a device-local ignore list</summary>
+  <description>
+    <p>QuietChat is an unofficial fork of Telegram Desktop. Hide messages
+    from ignored user IDs and direct replies to them, and silence their
+    notifications without blocking anyone on Telegram.</p>
+    <p>Manage the list from user profiles or Privacy and Security settings.
+    The list stays on this device and is separate for each account.</p>
+  </description>
+  <launchable type="desktop-id">io.github.locusf.QuietChat.desktop</launchable>
+  <categories>
+    <category>Network</category>
+    <category>InstantMessaging</category>
+  </categories>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+    <content_attribute id="social-contacts">intense</content_attribute>
+    <content_attribute id="money-purchasing">intense</content_attribute>
+    <content_attribute id="money-advertising">moderate</content_attribute>
+  </content_rating>
+  <provides>
+    <binary>Telegram</binary>
+    <dbus type="session">io.github.locusf.QuietChat</dbus>
+  </provides>
+</component>
